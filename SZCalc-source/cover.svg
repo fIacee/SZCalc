@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="330" viewBox="0 0 1200 330" role="img" aria-labelledby="title description">
+  <title id="title">SZCalc · Калькулятор сборок STALCRAFT</title>
+  <desc id="description">Пример сравнения ТТК АК-15, А-545 и ОЦ-14М «Разряд» от нуля до ста метров по сборке «Центурион».</desc>
+  <defs>
+    <linearGradient id="bg"><stop stop-color="#101316"/><stop offset="1" stop-color="#1b2027"/></linearGradient>
+    <pattern id="dots" width="23" height="23" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="#75828c" opacity=".18"/></pattern>
+  </defs>
+  <rect width="1200" height="330" rx="18" fill="url(#bg)"/>
+  <rect width="520" height="330" rx="18" fill="url(#dots)"/>
+  <g font-family="Segoe UI,DejaVu Sans,Arial,sans-serif" fill="#f2f4f6">
+    <g transform="translate(48 55) scale(2.07)"><path fill="#c6f65d" d="M10 2h24l-4 7H14l-3 5h16L16 34H2l4-7h6l3-6H0zM30 15l4 7-7 12h-8z"/></g>
+    <text x="144" y="119" font-size="78" font-weight="700" letter-spacing="-4">SZ<tspan fill="#c6f65d">Calc</tspan></text>
+    <text x="53" y="184" font-size="26" font-weight="600">Сборки и расчёт ТТК</text>
+    <text x="53" y="223" fill="#aeb6c4" font-size="20">STALCRAFT: X</text>
+    <text x="53" y="280" font-size="15" font-weight="600" letter-spacing="2" fill="#c6f65d">WINDOWS x64   /   OFFLINE</text>
+    <g transform="translate(576 82)" font-size="16">
+      <text y="-33" font-weight="600" font-size="18">ТТК, с</text>
+      <text x="559" y="-33" text-anchor="end" fill="#bcc5d0">Центурион +15  ·  Средний урон</text>
+      <path d="M0 0H560M0 80H560M0 160H560M0 0V160M140 0V160M280 0V160M420 0V160M560 0V160" stroke="#39404a" fill="none"/>
+      <g text-anchor="end" fill="#b9c3cf"><text x="-14" y="5">1,2</text><text x="-14" y="85">1,0</text><text x="-14" y="165">0,8</text></g>
+      <g text-anchor="middle" fill="#b9c3cf"><text y="186">0</text><text x="140" y="186">25</text><text x="280" y="186">50</text><text x="420" y="186">75</text><text x="560" y="186">100 м</text></g>
+      <g fill="none" stroke-width="3.5" stroke-linejoin="round">
+        <path stroke="#c6f65d" d="M0 120H257.6V80H380.8V40H560"/>
+        <path stroke="#79caff" d="M0 133.33H156.8V106.67H235.2V80H302.4V53.33H358.4V26.67H560"/>
+        <path stroke="#ffac7a" d="M0 160H84V128H162.4V96H229.6V64H285.6V32H336V0H560"/>
+      </g>
+      <g transform="translate(5 217)"><circle r="5" fill="#c6f65d"/><text x="14" y="5">АК-15</text><circle cx="137" r="5" fill="#79caff"/><text x="151" y="5">А-545</text><circle cx="275" r="5" fill="#ffac7a"/><text x="289" y="5">ОЦ-14М «Разряд»</text></g>
+    </g>
+  </g>
+</svg>

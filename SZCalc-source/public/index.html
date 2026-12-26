@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#101215">
+<title>SZCalc · Калькулятор сборок</title>
+<link rel="icon" href="/mark.svg">
+<script src="/theme.js"></script>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header><div class="wrap"><a class="brand" href="#build">SZ<span>Calc</span></a>
+<nav><a href="#build" id="calc">Калькулятор</a><a href="#store" id="store">Хранилище <small id="count"></small></a></nav>
+<div class="tools"><button id="updateDB" title="Проверить обновления sc-db"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0 0 5M20 4v6h-6"/></svg>Обновить базу</button><button data-act="theme" class="ghost" title="Тема" aria-label="Тема"><i></i><span>Тема</span></button>
+<button data-act="help" class="ghost" title="О расчёте" aria-label="О расчёте">?</button></div></div></header>
+<div class="wrap" id="dbStatus" role="status"></div>
+<main class="wrap" id="app">Загрузка каталога…</main>
+<footer class="wrap"><span>Спасибо <a href="https://github.com/oarer" target="_blank" rel="noopener noreferrer">oarer</a> за удобную базу данных!</span><span><a href="https://github.com/oarer/sc-db" target="_blank" rel="noopener noreferrer">sc-db</a> · EXBO · <span id="rev"></span></span><span>Навайбкодил <b>Flacee</b></span><button class="link" data-act="help">Как считается ТТК</button></footer>
+<dialog id="dialog"></dialog><div role="status" id="toast"></div>
+<script type="module" src="database.js"></script>
+</body></html>
