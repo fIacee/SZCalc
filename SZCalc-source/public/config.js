@@ -1,9 +1,14 @@
-import {ranges,clamp,bonusLevels,bonusChoices,build,phases,healing,artifact,infection,cap} from './engine.js'
+import {ranges,clamp,bonusLevels,bonusChoices,build,phases,healing,artifact,infection,artifactLimit} from './engine.js'
 
 export const ranks=['Легенда','Мастер','Ветеран','Сталкер','Новичок','Отмычка']
 export function emptyDraft(){
   return {b:{name:'Новая сборка',armor:'',l:0,box:'',buffs:{},arts:[]},
     opts:{accuracy:80,head:20,limb:15,n:10,plate:'',mods:{},ammo:{}},selected:[]}
+}
+export function equipArmor(b,id){
+  if(b.armor===id)return
+  b.armor=id
+  b.l=id?15:0
 }
 const priority=x=>ranks.length-ranks.indexOf(x.rank)
 const names=new Intl.Collator('ru',{numeric:true,sensitivity:'base'})
@@ -30,7 +35,7 @@ export function withArtifact(db,b,index,item,defaults){
 export function optimizeQuality(db,b){
   const arts=b.arts.map(a=>a&&{...a})
   const {box,armor}=build(db,b)
-  const fixed=infection.map(k=>(armor.stats[k]||0)+(box.stats[k]||0))
+  const fixed=infection.map(()=>0)
   const groups=new Map()
   for(const a of arts.slice(0,box.stats.Вместимость)){
     if(!a)continue
@@ -58,10 +63,7 @@ export function optimizeQuality(db,b){
     }
   }
   const ticks=(e,n)=>clamp(Math.ceil((n-e.offset-e.index)/e.count),0,1500)
-  const limits=infection.map((k,i)=>{
-    const pass=k==='Холод'?1:1-(box.stats['Внутренняя защита']||0)/100
-    return pass>0?(cap(k)+1e-6)/pass-fixed[i]:Infinity
-  })
+  const limits=infection.map((k,i)=>artifactLimit(armor,box,k)-fixed[i])
   // Within a rarity every contribution is affine. For each infection,
   // tighten each group's maximum even if other groups give maximum removal.
   // Lowering a maximum can reduce removal of another infection, so repeat.
@@ -109,9 +111,10 @@ export function optimizeQuality(db,b){
   return {arts,built:build(db,{...b,arts})}
 }
 export function changeArt(a,key,value,item,index){
-  if(key==='rare'){
+  if(key==='rare'&&a.r!==+value){
     a.r=+value
-    a.q=clamp(a.q,ranges[a.r],ranges[a.r+1])
+    // Keep an exact shared boundary. Otherwise start at the new tier's maximum.
+    if(a.q!==ranges[a.r])a.q=ranges[a.r+1]
   }
   if(key==='q'){
     a.q=+value

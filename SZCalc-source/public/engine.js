@@ -51,6 +51,16 @@ function addEffects(s,stats){
 }
 export const noArmor={id:'',name:'Без брони',stats:{Пулестойкость:0}}
 export const noBox={id:'',name:'Без контейнера',stats:{Вместимость:0}}
+// Only positive net exposure from artifacts passes through the shield.
+// The box's own modifiers are already on the player, outside the shield.
+const infectionPass=(box,k)=>k==='Холод'?1:1-(box.stats['Внутренняя защита']||0)/100
+const infectionTolerance=1e-6
+export function artifactLimit(armor,box,k){
+  const remaining=cap(k)+infectionTolerance-(box.stats[k]||0)-(armor.stats[k]||0)
+  if(remaining<0)return remaining
+  const pass=infectionPass(box,k)
+  return pass>0?remaining/pass:Infinity
+}
 export function build(db,b){
   const armor=b.armor===''?noArmor:db.armor.find(i=>i.id===b.armor)
   const box=b.box===''?noBox:db.boxes.find(i=>i.id===b.box)
@@ -58,15 +68,18 @@ export function build(db,b){
   add(s,'Эффективность лечения',100)
   add(s,'Регенерация здоровья',2.5)
   for(const [k,v] of Object.entries(box.stats))add(s,k,v)
+  const exposure={}
   for(const a of b.arts.slice(0,box.stats.Вместимость)){
-    if(a)for(const [k,v] of Object.entries(artifact(db.arts.find(i=>i.id===a.id),a,box.stats.Эффективность)))add(s,k,v)
+    if(!a)continue
+    const stats=artifact(db.arts.find(i=>i.id===a.id),a,box.stats.Эффективность)
+    for(const [k,v] of Object.entries(stats))add(infection.includes(k)?exposure:s,k,v)
   }
   for(const k of infection){
-    s[k] ||= 0
-    if(s[k]>0&&k!=='Холод')s[k]*=1-(box.stats['Внутренняя защита']||0)/100
+    const raw=exposure[k]||0
+    add(s,k,raw>0?raw*infectionPass(box,k):raw)
     s[k]=+s[k].toFixed(7)
   }
-  const unsafe=infection.filter(k=>s[k]>cap(k)+1e-6)
+  const unsafe=infection.filter(k=>s[k]>cap(k)+infectionTolerance)
   const timed=[],supplies=new Map(),conflicts=[]
   // Legacy saves may contain multiple items with the same purpose. Keep the last active.
   for(const id of Object.values(b.buffs)){
@@ -127,7 +140,7 @@ export function weapon(g,a,m,cycleBonus=false){
     wear:g.plate*Math.max(0,1+((m.armor_plate_damage||0)+(a['Урон по прочности пластин']||0))/100),
     bypass:Math.min(1,(g.bypass+(a['Пробитие пластин']||0))/100),
     ap:Math.min(1,(g.ap+(a.Бронебойность||0))/100),bleed:(g.bleed+(a.Кровотечение||0))/100,
-    fire:(g.fire+(a.Горение||0))/100,hunter:(m.per_missing_hp||0)/100,
+    fire:Math.max(0,(g.fire||0)+(a.Горение||0))/100,hunter:(m.per_missing_hp||0)/100,
     first:rate('first5_damage_bonus'),last:rate('last5_damage_bonus')}
 }
 export function damage(w,d){
@@ -145,11 +158,13 @@ export function bleedLevel(b){return levels[b>=1000?4:b>=500?3:b>=300?2:b>0?1:0]
 function bleedPenalty(s){
   return Math.max(0,1-(s['Сопротивление кровотечению']||0)/100)
 }
-export function healing(s,b,inCombat){
+export function healing(s,b,inCombat,burning=false){
   const [regen,eff,dot]=bleedLevel(b)
   const penalty=bleedPenalty(s)
-  return (s['Регенерация здоровья']-regen*penalty)/(inCombat?5:1)+
-    (s['Периодическое лечение']||0)*(s['Эффективность лечения']-eff*penalty)/100-dot*penalty
+  const regeneration=s['Регенерация здоровья']-regen*penalty-(burning?5:0)
+  const efficiency=s['Эффективность лечения']-eff*penalty-(burning?65:0)
+  return regeneration/(inCombat?5:1)+(s['Периодическое лечение']||0)*efficiency/100-
+    dot*penalty-(burning?2:0)
 }
 // Precompute stat variants. Activation times are local to each fight.
 export function phases({s,timed,treatments={}}){
@@ -182,6 +197,12 @@ export function effectiveHP(s,ap=0){
 export function bleedGain(afterPlate,scale,s){
   return afterPlate*scale*20*Math.max(0,1-(s['Защита от кровотечения']||0)/100)
 }
+export function burnGain(afterPlate,w,s){
+  // Weapon stores fire as a fraction. The formula uses percentage points.
+  const br=s.Пулестойкость*(1-w.ap)
+  const g=afterPlate*(w.fire*100)/Math.max(1,100+br)
+  return g*100/Math.max(1,100+(s['Защита от огня']||0))
+}
 export function simulate(w,base,ph,opts,plate,rng=Math.random,trace){
   const weighted=opts.method==='weighted'
   const factor=weighted?hitFactor(w,opts):1
@@ -189,7 +210,7 @@ export function simulate(w,base,ph,opts,plate,rng=Math.random,trace){
   if(factor<=0)return [Infinity,false]
   const bleedChance=weighted&&opts.weightedBleed!=='on'?0:clamp(w.bleed,0,1)
   let hp=100,dur=plate?.hp||0,bleed=0,lastBulletDamage=-Infinity,tick=1,index=0,s=ph[0].s
-  let burned=false,scale=100/effectiveHP(s,w.ap)
+  let burn=0,burned=false,scale=100/effectiveHP(s,w.ap)
   const absorb=(plate?.absorb||0)/100
   const reload=!weighted&&opts.reload==='on'
   const cycle=reload||w.cycleBonus
@@ -214,8 +235,14 @@ export function simulate(w,base,ph,opts,plate,rng=Math.random,trace){
       if(now>limit)break
       if(nextTick<=now+eps){
         tick++
-        hp=Math.min(100,hp+healing(s,bleed,now-lastBulletDamage<5-eps)/20)
+        // A lethal hit can fill the gauge without leaving time for a burn tick.
+        if(burn>0)burned=true
+        hp=Math.min(100,hp+healing(s,bleed,now-lastBulletDamage<5-eps,burn>0)/20)
         if(hp<=eps)return [nextTick,burned]
+        if(burn>0){
+          burn+=(s.Горение||0)/20
+          if(burn<eps)burn=0
+        }
         bleed=Math.max(0,bleed+(s.Кровотечение||0)/20)
         if(bleed<bleedTrigger)bandAt=Infinity
         if(now+eps>=ph[index].until){
@@ -242,7 +269,7 @@ export function simulate(w,base,ph,opts,plate,rng=Math.random,trace){
         s=effect.s
         scale=100/effectiveHP(s,w.ap)
         hp=Math.min(100,hp+effect.instant)
-        if(trace?.uses)trace.uses.push({kind:active,time:now,hp,bleed,endAt})
+        if(trace?.uses)trace.uses.push({kind:active,time:now,hp,bleed,burn,endAt})
       }
     }
     if(t>60+1e-9)break
@@ -262,7 +289,9 @@ export function simulate(w,base,ph,opts,plate,rng=Math.random,trace){
       const afterPlate=Math.max(0,raw-absorbed)
       hp-=afterPlate*scale
       if(afterPlate>0)lastBulletDamage=t
-      if(!weighted&&w.fire>0&&rng()<w.fire)burned=true
+      if(afterPlate>0&&w.fire>0){
+        burn+=burnGain(afterPlate,w,s)
+      }
       if(hp<=1e-9)return [t,burned]
       // Both effects use the same unabsorbed damage. Wear only changes plate durability.
       const proc=weighted?bleedChance:Number(rng()<bleedChance)
@@ -290,9 +319,10 @@ function trialRandom(seed){
 export function series(w,ph,opts,plate,seed){
   const median=[],sum=[],count=[],detail=opts.method==='weighted'?[]:null
   const n=opts.method==='weighted'?1:opts.n
+  const fireByMeter=Array(w.max+1).fill(0)
   if(opts.accuracy===0){
     const empty=Array(w.max+1).fill(0)
-    return {median:empty.map(()=>null),sum:empty,count:empty,fires:0,missed:n*empty.length,n,detail}
+    return {median:empty.map(()=>null),sum:empty,count:empty,fires:0,fireByMeter,missed:n*empty.length,n,detail}
   }
   let fires=0,missed=0
   for(let d=0;d<=w.max;d++){
@@ -302,7 +332,7 @@ export function series(w,ph,opts,plate,seed){
     for(let i=0;i<n;i++){
       const rng=seed==null?Math.random:trialRandom(seed+d*n+i)
       const [time,burn]=simulate(w,base,ph,opts,plate,rng,trace)
-      if(burn)fires++
+      if(burn){fires++;fireByMeter[d]++}
       if(isFinite(time)){total+=time;kills++}else missed++
       shots.push(time)
     }
@@ -313,7 +343,7 @@ export function series(w,ph,opts,plate,seed){
     sum.push(total)
     count.push(kills)
   }
-  return {median,sum,count,fires,missed,n,detail}
+  return {median,sum,count,fires,fireByMeter,missed,n,detail}
 }
 // Accumulate the longest-range guns first. Each snapshot uses exactly the
 // same guns from 0 to its endpoint. No shot is simulated again for a filter.
@@ -329,11 +359,11 @@ export function overview(results){
     if(!byMax.has(max))byMax.set(max,[])
     byMax.get(max).push(id)
   }
-  const sum=[],count=[],inRange=[],expected=[],pools=[]
+  const sum=[],count=[],inRange=[],expected=[],pools=[],fireByMeter=[]
   function snapshot(length){
     const missing=count.slice(0,length).map((v,d)=>expected[d]-v)
     const avg=sum.slice(0,length).map((v,d)=>count[d]&&!missing[d]?v/count[d]:null)
-    return {avg,missing,inRange:inRange.slice(0,length),count:count.slice(0,length)}
+    return {avg,missing,inRange:inRange.slice(0,length),count:count.slice(0,length),fireByMeter:fireByMeter.slice(0,length)}
   }
   for(const max of [...byMax.keys()].sort((a,b)=>b-a)){
     for(const id of byMax.get(max)){
@@ -343,6 +373,7 @@ export function overview(results){
         count[d]=(count[d]||0)+r.count[d]
         expected[d]=(expected[d]||0)+(r.n??r.count[d])
         inRange[d]=(inRange[d]||0)+1
+        fireByMeter[d]=(fireByMeter[d]||0)+(r.fireByMeter?.[d]||0)
       }
     }
     pools.unshift({max,...snapshot(max+1)})

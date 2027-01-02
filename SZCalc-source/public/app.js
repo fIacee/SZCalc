@@ -1,5 +1,5 @@
 import {encodeShare,decodeShare,commitShare,planImport,maxBytes,renderCard} from './share.js'
-import {emptyDraft,ordered,summaryStats,ranks,supplyPreset,newArt,changeArt,clipboard,comparisonTargets,withArtifact,optimizeQuality} from './config.js'
+import {emptyDraft,equipArmor,ordered,summaryStats,ranks,supplyPreset,newArt,changeArt,clipboard,comparisonTargets,withArtifact,optimizeQuality} from './config.js'
 import {resolvePool,ammoFor,rounds,poolSummary,shotThresholds,configuredWeapon} from './calculation.js'
 import {noArmor,noBox,reactionDefaults,bleedTrigger,build,artifact,bonusLevels,bonusChoices,clamp,cap,infection,ranges,moduleStats,weapon,armorBR} from './engine.js'
 const $=q=>document.querySelector(q)
@@ -23,6 +23,7 @@ const lines=['var(--green)',...[120,300,180,60,240].map(offset=>'hsl(calc(var(--
 const modRanges=[0,25,50,70,110,135,170]
 const parts={'concept':'Концепт','add-on':'Надстройка','deviation':'Отклонение'}
 const svg={
+ flame:'M12 2c1 6-5 7-3 12-2-1-3-3-3-5-5 7 0 13 6 13 8 0 11-9 5-15 0 3-1 4-2 5 1-4-1-8-3-10Z',
  image:'M3 4h18v16H3z M3 16l5-5 5 5 3-3 5 5 M16 8a1 1 0 1 0 0 .1',
  download:'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',upload:'M12 15V3m-5 5 5-5 5 5M4 15v5h16v-5',
  star:'M12 2.5l3 6.1 6.8 1-4.9 4.8 1.15 6.75L12 18l-6.05 3.15L7.1 14.4 2.2 9.6l6.8-1z',
@@ -71,7 +72,7 @@ function read(key,fallback){try{return JSON.parse(localStorage.getItem('sz2.'+ke
 function write(key,value){try{localStorage.setItem('sz2.'+key,JSON.stringify(value));return true}catch{toast('Браузер заблокировал сохранение');return false}}
 let {b,opts,selected}=loadDraft(),saved=read('saved',[])
 let built,mode,worker,results={},running='',timer,toastTimer,edit,context
-let defaults=read('artDefaults',{l:15,r:3,q:140})
+let defaults=read('artDefaults',{l:15,r:3,q:ranges[4]})
 let averageGuns=true
 let active=0,targets=[],compareIds=null,compareGun=selected[0]
 const clip=clipboard()
@@ -206,7 +207,7 @@ function settingsForm(){
  edit={...defaults}
  modal('Настройки артефактов',`<p>Для новых артефактов и замен. Уже установленные сохранят свои параметры.</p>
  ${artControls(edit)}
- <p>На границе качества можно выбрать любую из двух соседних редкостей.</p>
+ <p>При смене редкости ставится максимальное качество. Если текущее значение лежит на общей границе двух редкостей, оно сохраняется.</p>
  <div class="buttons">${btn('close','Отмена')}${btn('saveDefaults','Сохранить настройки','primary')}</div>`)
 }
 function reactionButton(){
@@ -242,6 +243,12 @@ function buffs(){
 }
 function status(){
  const {s,ehp,unsafe}=built
+ const infectionHint=k=>{
+   const modifier=built.box.stats[k]||0
+   const fromBox=modifier?' · Контейнер '+(modifier>0?'+':'')+fmt(modifier,4):''
+   const excess=unsafe.includes(k)?' · Превышение на '+fmt(s[k]-cap(k),7):''
+   return 'Артефакты после защиты '+fmt(s[k]-modifier-(built.armor.stats[k]||0),7)+fromBox+excess
+ }
  const m=summaryStats(built)
  const signed=v=>(v<0?'−':'+')+fmt(Math.abs(v),3)+'%'
  const med=built.supplies.find(x=>x.group==='Лечение')
@@ -266,7 +273,7 @@ function status(){
  ${med?'<small>Аптечка учтена только в общем лечении.</small>':''}
  <details><summary>Все характеристики</summary>${showStats(rest)}</details>
  <div class="sub">Заражения <small class="${unsafe.length?'bad':'good'}">${unsafe.length?'Превышен лимит':'В норме'}</small></div>
- ${infection.map((k,i)=>`<div class="meter ${unsafe.includes(k)?'bad':''}"><span>${['Радиация','Биозаражение','Пси-излучение','Температура','Холод'][i]}</span><div><i style="width:${clamp(s[k]/cap(k)*100,0,100)}%;background:${unsafe.includes(k)?'#ff7676':['#e6c374','#a7df71','#ba94fb','#eb8f71','#73c6ff'][i]}"></i></div><b>${fmt(s[k])} <small>/ ${cap(k)}</small></b></div>`).join('')}</section>`
+ ${infection.map((k,i)=>`<div title="${esc(infectionHint(k))}" class="meter ${unsafe.includes(k)?'bad':''}"><span>${['Радиация','Биозаражение','Пси-излучение','Температура','Холод'][i]}</span><div><i style="width:${clamp(s[k]/cap(k)*100,0,100)}%;background:${unsafe.includes(k)?'#ff7676':['#e6c374','#a7df71','#ba94fb','#eb8f71','#73c6ff'][i]}"></i></div><b>${fmt(s[k],unsafe.includes(k)&&s[k]-cap(k)<.005?7:2)} <small>/ ${cap(k)}</small></b></div>`).join('')}</section>`
 }
 
 
@@ -276,6 +283,7 @@ function gunRow(id,i,single=false){
  const falloff=w.near===w.far?'Постоянный урон':'Падение '+fmt(w.start)+'–'+fmt(w.end)+' м'
  return `<div style="--line:${lines[i]}"><div class="gunname">${img(g)}<div><strong>${esc(g.name)}</strong><small>${esc(g.rank)} +15 · ${esc(g.cal)} · ${rate}</small>
  <small>${fmt(w.near)} → ${fmt(w.far)} · ${falloff} · предел ${w.max} м</small>
+ <small class="${w.fire?'fireOn':''}">${esc(a.name)} · ${fireLabel(w)}</small>
  ${reloading()&&!g.singleShot?`<small>Магазин — ${g.mag} · перезарядка — ${fmt(g.reload)} с</small>`:''}
  ${g.fixed?'<small>Оценка по базовому урону без стихийных эффектов</small>':''}</div></div>
  ${btn('mod:'+id,icon('tune')+(esc(db.mods.concept.find(x=>x.id===mod.concept)?.name||'Модуль'))+(mod.concept==='finish'&&!reloading()&&mod.cycle!=='on'?' · неактивен':''),'ghost')}
@@ -316,7 +324,7 @@ function shotForm(){
    meter.max=slider.max=w.max
    shotDistance=clamp(Math.round(+meter.value),0,w.max)
    slider.value=meter.value=shotDistance
-   $('#shotMeta').textContent=ammoFor(db,opts,g.cal).name+' · '+fmt(opts.accuracy)+'% точности · до '+w.max+' м'
+   $('#shotMeta').textContent=ammoFor(db,opts,g.cal).name+' · '+fireLabel(w)+' · '+fmt(opts.accuracy)+'% точности · до '+w.max+' м'
    const r=shotThresholds(db,built,{...opts,weightedBleed:bleed.value},g,shotDistance)
    const plus=(x,unit='')=>x==null?'—':'+'+fmt(x)+unit
    $('#shotResult').innerHTML=r?`<div class="preview">До гибели · <b>${r.shots} выстр. · ${sec(r.time)}</b></div>
@@ -372,7 +380,31 @@ function ttk(){
  ${compare?'':poolBar()}
  <div class="buttons">${compare?btn('run','Рассчитать сборки','primary'):btn('run','Рассчитать выбранные')+btn('all','Рассчитать состав · '+poolIds.size,'primary')}</div>
  </section><section><h2>Боеприпасы</h2>
- ${calibers.map(c=>{const a=ammoFor(db,opts,c);return `<div class="ammo">${itemSelect(esc(c),'ammo:'+c,'ammo',a.id,rounds(db,c).map(t=>({...t,name:t.name.replace('Патрон ','')+(rounds(db,c).filter(y=>y.name===t.name).length>1?' · '+t.id:'')})))}<details><summary>Бронебойность ${fmt(a.stats.Бронебойность||0)}% · кровь ${fmt(a.stats.Кровотечение||0)}%</summary>${a.stats.Урон===-100?'<p>Патрон заменяет обычный урон стихийным. Стихийный урон в ТТК не входит.</p>':''}${showStats(a.stats)}</details></div>`}).join('')}</section></div></div>`
+ ${calibers.map(c=>{const a=ammoFor(db,opts,c);return `<div class="ammo">${itemSelect(esc(c),'ammo:'+c,'ammo',a.id,rounds(db,c).map(t=>({...t,name:t.name.replace('Патрон ','')+(rounds(db,c).filter(y=>y.name===t.name).length>1?' · '+t.id:'')})))}<details><summary>Бронебойность ${fmt(a.stats.Бронебойность||0)}% · кровь ${fmt(a.stats.Кровотечение||0)}%${a.stats.Горение?' · горение '+fmt(a.stats.Горение)+'%':''}</summary>${a.stats.Урон===-100?'<p>Патрон заменяет обычный урон стихийным. Стихийный урон в ТТК не входит.</p>':''}${showStats(a.stats)}</details></div>`}).join('')}</section></div></div>`
+}
+function fireLabel(w){
+ return w.fire?'Горение +'+fmt(w.fire*100)+'%':'Без горения'
+}
+function fireStatus(gunIds,data){
+ if(!gunIds.length)return ''
+ const sources=gunIds.flatMap(id=>{
+   const g=get('guns',id),w=configuredWeapon(db,opts,g)
+   return w.fire?[{g,w}]:[]
+ })
+ const label=sources.length?'Горение учитывается':'Без горения'
+ const note=sources.length?'Оружие с горением · '+sources.length+' из '+gunIds.length:
+   'У выбранного оружия и патронов нет свойства «Горение».'
+ const total=data.reduce((sum,line)=>sum+line.trials*line.values.length,0)
+ const active=data.reduce((sum,line)=>sum+line.fireByMeter.reduce((n,x)=>n+x,0),0)
+ const stats=sources.length&&total&&!running?'Бои с горением · '+fmt(active)+' из '+fmt(total):''
+ const hint=sources.length?
+   'Считаем бои, в которых горение действовало хотя бы один тик. При активной шкале цель теряет 2% HP/с, регенерация снижена на 5 п. п., эффективность лечения — на 65 п. п.':
+   'В обоих режимах эффект включается автоматически. В разделе «ТТК → Боеприпасы» выберите патрон со свойством «Горение». Отдельный стат «Огненный урон» шкалу не заполняет.'
+ return `<details class="fireStatus ${sources.length?'fireOn':''}" ${$('#chart .fireStatus[open]')?'open':''}>
+   <summary><span>${icon('flame')}${label}</span><small>${note}</small>${stats?'<small>'+stats+'</small>':''}</summary>
+   <p>${hint}</p>
+   ${sources.map(({g,w})=>`<small><b>${esc(g.name)}</b> · ${esc(ammoFor(db,opts,g.cal).name)} · +${fmt(w.fire*100)}%</small>`).join('')}
+ </details>`
 }
 function updateChart(){
  const el=$('#chart')
@@ -392,21 +424,27 @@ function updateChart(){
    if(!r)return []
    const pool=aggregate?r:null
    return [{name:mini?'Среднее':compare?esc(targets.find(t=>t.id===id).name):esc(get('guns',id).name),
+     fireByMeter:r.fireByMeter,trials:pool?poolIds.size*(weighted?1:opts.n):r.n,
      values:pool?pool.avg:r.median,detail:r.detail,inRange:pool?.inRange,missing:pool?.missing,i}]
  })
  const timeout=aggregate?data.reduce((n,x)=>n+x.missing.reduce((a,b)=>a+b,0),0):ids.reduce((sum,id)=>sum+(results[id]?.missed||0),0)
- const burned=aggregate?0:ids.reduce((sum,id)=>sum+(results[id]?.fires||0),0)
+ const showPool=!mini&&!compare&&!selected.length
+ const fireGuns=aggregate||showPool?[...poolIds]:compare?[compareGun]:selected
+ const poolResult=showPool?poolSummary(db,results,poolIds):null
+ const fireData=poolResult?[{values:poolResult.avg,fireByMeter:poolResult.fireByMeter,trials:poolIds.size*(weighted?1:opts.n)}]:data
  const heading=mini||overall?'Средний ТТК':weighted?'ТТК по среднему урону':'Медиана ТТК'
  const subtitle=aggregate?poolIds.size+' ед. оружия':compare?get('guns',compareGun).name:'По дистанции'
  const png=compare&&!running&&data.length&&data.length===ids.length?btn('comparePng',icon('image')+'PNG','link','Сравнение в PNG'):''
  el.innerHTML=`<h2>${icon('chart')}${heading} <small>${esc(subtitle)}</small>${png}</h2>${weighted?'<small>Средний урон · '+(opts.weightedBleed==='on'?'с кровотечением':'без кровотечения')+'</small>':reloading()?'<small>Симуляция · с перезарядками</small>':''}${filter}
+ ${showPool?'<small>По составу · '+poolIds.size+' ед. оружия</small>':''}
+ ${fireStatus(fireGuns,fireData)}
  ${running?btn('stop','<span id="running">'+running+'</span> ×','link'):''}
  ${!compare&&!mini&&!selected.length?'<p>Добавьте оружие для сравнения на графике.</p>':
  !compare&&built.unsafe.length?'<p class="bad">Расчёт недоступен. Превышен лимит заражения.</p>':
  data.length?`${mini&&best?`<div class="danger">${img(get('guns',best))}<div><small>Самый страшный ган</small><strong>${esc(get('guns',best).name)}</strong></div><b>${sec(low)} · 0 м</b></div>`:''}<div id="plot"></div>
    ${overall?comparisonTable(data):!mini?data.map(x=>`<div class="legend"><i style="background:${lines[x.i]}"></i>${x.name}<b>${sec(x.values[0])} · 0 м</b></div>`).join(''):''}
  ${timeout?`<p>Без убийства за 60 с — ${timeout}. ${mini||overall?'Для таких точек полное среднее недоступно.':''}</p>`:''}
- ${burned?`<p>Бои со срабатыванием горения — ${burned} (без урона).</p>`:''}`:
+ `:
  running?'':compare?(compareIds.length?btn('run','Рассчитать сборки','primary'):'<p>Выберите сборки для сравнения.</p>'):btn(mini?'all':selected.length?'run':'pick:guns',mini?'Рассчитать все':selected.length?'Рассчитать выбранные':'Выбрать оружие','primary')}
  ${mini?'<a class="link more" href="#ttk">Сравнить оружие →</a><a class="link more" href="#compare" data-act="comparePool">Сравнить сборки по составу →</a>':''}`
  if($('#plot'))plot(data,mini)
@@ -451,7 +489,9 @@ function plot(data,mini){
      const info=a.detail?.[d],missing=a.missing?.[d]
      const value=missing?'нет полного среднего':sec(a.values[d])
      const detail=info?`${data.length===1?'<small>Базовый урон с точностью — '+fmt(info.damage,3)+'</small>':''}<small>Выстрелы — ${info.shots}${a.values[d]==null?'':' · '+fmt(a.values[d]*1000,1)+' мс'}</small>`:missing?`<small>Без убийства за 60 с — ${missing}</small>`:''
-     return `<div style="color:${lines[a.i||0]}">${a.name} · ${value}${detail}</div>`
+     const fire=a.fireByMeter[d]
+     const fireInfo=fire==null?'':`<small>С горением · ${fire} из ${a.trials}</small>`
+     return `<div style="color:${lines[a.i||0]}">${a.name} · ${value}${detail}${fireInfo}</div>`
    }).join('')
    tip.style.display='block';tip.style.left=clamp(x(d)+12,0,w-tip.offsetWidth)+'px'
  }
@@ -846,7 +886,7 @@ function picker(type,index){
      const sub=type==='arts'?x.main.map(([k])=>k).join(' · ')||'Дополнительные свойства':
        guns?x.cal+' · '+fmt(x.rpm)+' выстр/мин · '+fmt(1.25*x.startDamage)+' урона':
        type==='boxes'?x.stats.Вместимость+' сл. · '+fmt(x.stats['Внутренняя защита']||0)+'% защиты · '+fmt(x.stats.Эффективность)+'% эфф.':
-       type==='armor'?fmt(x.stats.Пулестойкость||0)+' ПУ':
+       type==='armor'?fmt(armorBR(x.stats.Пулестойкость,x.id===b.armor?b.l:15))+' ПУ · +'+(x.id===b.armor?b.l:15):
        [x.group,...Object.entries(x.stats).filter(([k])=>k!=='Время действия').map(([k,v])=>k+' '+fmt(v))].join(' · ')
      const label=`<div><strong>${esc(x.name)}</strong><small>${x.rank?`<b style="color:${colors[Math.max(0,5-ranks.indexOf(x.rank))]}">${esc(x.rank)}</b> · `:''}${esc(sub)}</small></div>`
      return `<div class="itemRow">${making?
@@ -894,12 +934,15 @@ function modForm(){
 }
 function help(){
  modal('Как считается ТТК',`<article>
- <h3>Сборка</h3><p>Пулестойкость брони растёт по таблице заточки. Баффы артефактов умножаются на качество, заточку и эффективность. Дебаффы зависят от положения внутри редкости. Заражения складываются до защиты, холод её игнорирует. Лимиты — 10, для холода — 20. Временный вывод заражений препаратами не повышает лимиты контейнера.</p>
+ <h3>Сборка</h3><p>Пулестойкость брони растёт по таблице заточки. Баффы артефактов зависят от качества и заточки. Дебаффы зависят от положения внутри редкости. Эффективность контейнера не влияет на заражения и их вывод.</p>
+ <p>Сначала складываются заражения и вывод от артефактов. Внутренняя защита уменьшает только положительный остаток, кроме холода. Затем прибавляются собственные баффы и дебаффы контейнера в полном объёме. Лимиты — 10, для холода — 20. Временный вывод заражений препаратами не повышает лимиты контейнера.</p>
  <h3>Бой</h3><p>Первая пуля на 0 с. Точность определяет вероятность попадания. Доли головы и конечностей заданы среди попаданий. Дробь считается единым выстрелом. До начала падения действует ближний урон, между двумя точками он меняется линейно, затем сохраняется дальний урон до предела стрельбы. Интервал выстрелов равен 60 / скорострельность секунд. В симуляции можно включить полные перезарядки. Тогда после последней пули до следующей проходит время перезарядки, а бонусы первых и последних пуль работают в каждом магазине. У однозарядных моделей без указанной скорострельности время заряжания задаёт интервал в обоих режимах. По умолчанию «Термос» усиливает первые пять выстрелов боя, а у «Завершителя» нет последних пяти пуль. В настройках этих модулей можно отдельно включить повторение бонуса по ёмкости без пауз. Пластина поглощает только урон по телу. Голова и конечности не расходуют её прочность. В среднем уроне для поглощения берётся доля попаданий в тело с учётом точности. При поломке избыток урона проходит в здоровье.</p>
  <h3>Кровотечение</h3><p>При срабатывании прибавка к шкале равна B × 100 / (100 + C) / D × 20 × (1 − E). B — урон пули после пластины до учёта брони, C — пулестойкость с учётом бронебойности, D — живучесть в долях, E — доля защиты от кровотечения. При полном поглощении прибавка равна нулю.</p>
  <p>Защита от кровотечения уменьшает накопление. Сопротивление ослабляет штрафы к регенерации и эффективности лечения и урон от кровотечения. При 100% и выше шкала всё равно заполняется. Вывод снижает саму шкалу. Штраф вычитается из регенерации до деления на 5, даже если результат отрицательный. Только урон от пули по HP продлевает боевой режим на 5 секунд. Если HP закончились между пулями, ТТК равен времени смертельного тика.</p>
  <h3>Лечение и реакция</h3><p>Обычные усиления действуют с начала боя. Выбранное лечение включается после первой потери HP, выбранный бинт — при кровотечении от III уровня (500). Таймер бинта идёт с достижения порога. Бинт ждёт окончания аптечки, если она выбрана. Задержки задаются в окне «Время реакции». Мгновенное лечение прибавляется при использовании без множителя эффективности. Периодические эффекты обновляются 20 раз в секунду.</p>
- <p>Горение учитывается как шанс без последующего урона. Специальный стихийный, чистый урон и уникальные триггеры предметов без заданных формул не моделируются. Урон дроби не умножается на число дробин.</p>
+ <h3>Горение</h3><p>В обоих режимах каждое попадание добавляет A × B / (100 + C) × 100 / (100 + H) к шкале. A — урон после множителей и пластины, B — сумма процентов горения оружия и патрона (100% = 100), C — пулестойкость с учётом бронебойности, H — защита от огня. Живучесть на шкалу не влияет.</p>
+ <p>Пока шкала выше нуля, регенерация снижается на 5 п. п. до боевого делителя, эффективность лечения — на 65 п. п. Дополнительно цель теряет 2% HP/с. Повторные попадания пополняют шкалу без усиления штрафов. «Горение −N» выводит N единиц за секунду. Кровотечение действует независимо.</p>
+ <p>Отдельный стат «Огненный урон», другие виды специального стихийного урона, чистый урон и уникальные триггеры без заданных формул не моделируются. Урон дроби не умножается на число дробин.</p>
  <h3>Средний урон</h3><p>Один бой на метр без случайных бросков. Урон каждого выстрела умножается на точность и средний множитель зоны попадания. По умолчанию кровотечение отключено. Если выбрать «С учётом шанса», накопление кровотечения умножается на вероятность срабатывания. Лечение и пластины работают в обоих вариантах. Это оценка ТТК по среднему урону. Она может отличаться от средней длительности случайных боёв.</p>
  <h3>Оружие</h3><p>Для отдельного сравнения доступны все ранги и классы с указанным уроном, включая обычные версии оружия и (А). По умолчанию в сводке 57 мастерских моделей. Создайте свой состав, чтобы изменить среднее и самого опасного противника. Звезда закрепляет предмет вверху списка. Пресеты усилений сохраняются отдельно от сборок. Все расчёты проводятся на +15.</p>
  <h3>Графики</h3><p>Для одного ствола показана медиана симуляций или время единственного боя в режиме среднего урона. В симуляции незавершённый бой за 60 с считается бесконечным для медианы. Среднее по составу считается на общей дистанции всех выбранных стволов. При незавершённом бое точка среднего пропускается. Самый страшный ган выбирается из текущего состава по полной серии на 0 м.</p>
@@ -921,7 +964,7 @@ function choose(id){
  }
  if(type==='gun'){compareGun=id;averageGuns=false}
  if(type==='guns'){selected.push(id);dialog.close();draft();render();if(!results[id]&&!built.unsafe.length)run(false);return}
- if(type==='armor'){b.armor=id;if(!id)b.l=0}
+ if(type==='armor')equipArmor(b,id)
  if(type==='boxes'){
   const size=get(type,id).stats.Вместимость
   if(b.arts.slice(size).some(Boolean)&&!confirm('При смене контейнера артефакты из лишних слотов будут сняты. Продолжить?'))return

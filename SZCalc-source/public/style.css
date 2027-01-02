@@ -238,6 +238,16 @@ footer{padding:26px 0;font-size:12px}
 #artStats .row{padding:3px 0}
 #artStats .row span{color:var(--muted)}
 #chart .more{display:inline-flex;margin-right:15px}
+.fireStatus{background:var(--subtle);border:1px solid var(--rule);border-radius:10px;padding:10px 12px;margin:12px 0;color:var(--muted)}
+.fireStatus summary{margin:0;color:inherit}
+.fireStatus summary span{display:inline-flex;gap:6px;align-items:center;font-weight:650;vertical-align:middle}
+.fireStatus svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linejoin:round}
+.fireStatus summary small{margin:3px 0 0 15px}
+.fireStatus p{font-size:12px;margin:9px 0 2px}
+.fireStatus>small{margin-top:5px;overflow-wrap:anywhere}
+.fireOn{color:#ffb36b}
+[data-theme=light] .fireOn{color:#a84900}
+.fireStatus.fireOn{background:color-mix(in srgb,currentColor 6%,var(--panel));border-color:color-mix(in srgb,currentColor 32%,var(--rule))}
 #chart h2 small{overflow:hidden;text-overflow:ellipsis}
 #chart h2 .link{flex:none}
 @media(max-width:540px){

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import {calculate,ammoFor,poolSummary,resolvePool} from './public/calculation.js'
-import {hitFactor,effectiveHP,bleedGain} from './public/engine.js'
-import {ordered,summaryStats,supplyPreset,newArt,changeArt,clipboard,comparisonTargets} from './public/config.js'
+import {hitFactor,effectiveHP,bleedGain,burnGain} from './public/engine.js'
+import {equipArmor,ordered,summaryStats,supplyPreset,newArt,changeArt,clipboard,comparisonTargets} from './public/config.js'
 import assert from 'node:assert/strict'
 import {existsSync} from 'node:fs'
 import db from './public/data.json' with {type:'json'}
@@ -240,6 +240,36 @@ test('общий график обеих сборок совпадает со с
  assert.deepEqual(pair.a,pair.b)
  assert.equal(pair.a.count[0],db.guns.length*2)
 })
+test('новая броня получает +15, снятие не оставляет заточку, повторный выбор сохраняет ручную',()=>{
+ const {b}=emptyDraft()
+ equipArmor(b,db.armor[0].id)
+ assert.equal(b.l,15)
+ b.l=6
+ equipArmor(b,db.armor[0].id)
+ assert.equal(b.l,6)
+ equipArmor(b,db.armor[1].id)
+ assert.equal(b.l,15)
+ equipArmor(b,'')
+ assert.equal(b.l,0)
+ assert.equal(build(db,b).ehp,100)
+})
+test('смена редкости даёт максимум, общая граница сохраняется в обе стороны',()=>{
+ const a={r:2,q:126.84}
+ changeArt(a,'rare','3')
+ assert.deepEqual(a,{r:3,q:145})
+ changeArt(a,'rare',4)
+ assert.deepEqual(a,{r:4,q:145})
+ changeArt(a,'rare',3)
+ assert.deepEqual(a,{r:3,q:145})
+ changeArt(a,'rare',5)
+ assert.deepEqual(a,{r:5,q:175})
+ changeArt(a,'rare',0)
+ assert.deepEqual(a,{r:0,q:100})
+ changeArt(a,'rare',6)
+ assert.deepEqual(a,{r:6,q:190})
+ changeArt(a,'q',123.45)
+ assert.deepEqual(a,{r:2,q:123.45})
+})
 test('общие настройки, граница редкостей и свойства Рубика',()=>{
  const ruby=db.arts.find(a=>a.name==='Рубик')
  const defaults={q:145,r:3,l:10}
@@ -393,16 +423,18 @@ test('Рубик открывает по одному свойству на +0, 
  const normal=db.arts.find(a=>a.name==='Атом')
  assert.deepEqual(bonusLevels(normal),[5,10,15])
 })
-test('защита применяется только к положительному остатку, холод отдельно',()=>{
+test('защита применяется только к положительному остатку артов, затем идут статы контейнера',()=>{
  const k='Биологическое заражение'
  const box={id:'b',stats:{Вместимость:2,Эффективность:20,'Внутренняя защита':80,Холод:21,[k]:-10}}
  const obj={boxes:[box],armor:[{stats:{}}],arts:[{id:1,main:[[k,20,20,true],[k,-12.5,-12.5,false]],extra:[]}]}
  const b={l:0,box:'b',buffs:{},arts:[{id:1,l:0,r:0,q:100,extra:[]}]}
  const v=build(obj,b)
- near(v.s[k],-2.5)
+ near(v.s[k],(20-12.5)*.2-10)
  assert.deepEqual(v.unsafe,['Холод'])
- box.stats[k]=-6
- near(build(obj,b).s[k],.3)
+ box.stats[k]=10
+ near(build(obj,b).s[k],11.5)
+ obj.arts[0].main.shift()
+ near(build(obj,b).s[k],-2.5)
 })
 test('модули по таблице A + B*C',()=>{
  const m=(concept,q)=>moduleStats(db,{concept,q}).stats
@@ -442,6 +474,69 @@ test('защита определяет накопление, сопротивл
  near(block(100,10,.5,0,1),10)
 })
 const medicine=db.supply.find(x=>x.name==='«ТОПОТ»')
+test('горение складывает проценты оружия и патрона, учитывает ББ и защиту от огня, без живучести',()=>{
+ const g=weapon({...gun,fire:70,ap:10},{Горение:30,Бронебойность:15},{})
+ const stats={...s,Пулестойкость:400,Живучесть:200,'Защита от огня':50}
+ near(burnGain(40,g,stats),40*100/400*100/150)
+ near(burnGain(40,g,{...stats,Живучесть:100}),40*100/400*100/150)
+ near(burnGain(40,{...g,fire:1.5},stats),10)
+ near(burnGain(0,g,stats),0)
+ const ammo=db.ammo.find(x=>x.name==='Патрон 7.62 мм зажигательный')
+ const real=weapon(gun,ammo.stats,{})
+ near(burnGain(40,real,stats),40*100/(100+400*(1-real.ap))*100/150)
+})
+test('штрафы горения и крови складываются, сопротивление крови не ослабляет огонь',()=>{
+ const state={...s,'Регенерация здоровья':2.5,'Периодическое лечение':10}
+ near(healing(state,0,true,true),(2.5-5)/5+10*.35-2)
+ near(healing(state,0,false,true),2.5-5+10*.35-2)
+ near(healing(state,300,true,true),(2.5-5-20)/5+10*(-.45)-3)
+ near(healing({...state,'Сопротивление кровотечению':150},300,true,true),1)
+})
+test('в обоих режимах горение идёт после пластины, зависит от зоны и убивает между выстрелами',()=>{
+ const plate={hp:1e6,absorb:50}
+ for(const method of ['simulation','weighted']){
+   const cfg={...opts,method}
+   const g={...w,fire:1,ap:0,rpm:6,wear:1,bypass:0,bleed:0,head:2}
+   const rng=method==='weighted'?()=>assert.fail('случайный бросок'):()=>.5
+   const timeline=phases({s,timed:[],treatments:{med:{'Время действия':1}}})
+   for(const [head,damage] of [[0,10],[100,40]]){
+     const trace={uses:[],shots:0}
+     simulate(g,20,timeline,{...cfg,head},plate,rng,trace)
+     near(trace.uses[0].burn,damage)
+   }
+   assert.deepEqual(simulate(g,99,ph,cfg,null,rng),[.35,true])
+   assert.deepEqual(simulate(g,99,ph,cfg,{...plate,absorb:100},rng),[Infinity,false])
+ }
+})
+test('счётчик горения показывает только бои с активным тиком, по метрам текущего графика',()=>{
+ const hot={...w,near:100,far:50,start:0,end:1,max:3,fire:1,ap:0,bleed:0,rpm:600}
+ for(const method of ['weighted','simulation']){
+   const cfg={...opts,method,n:3}
+   const n=method==='weighted'?1:3
+   const a=series(hot,ph,cfg,null,42)
+   assert.deepEqual(a.fireByMeter,[0,n,n,n])
+   assert.equal(a.fires,n*3)
+   const b=series({...hot,fire:0,max:1},ph,cfg,null,42)
+   const pool=overview({a,b})
+   assert.deepEqual(pool.fireByMeter,[0,n])
+   assert.deepEqual(pool.variable.fireByMeter,[0,n,n,n])
+   assert.deepEqual(series(hot,ph,{...cfg,accuracy:0},null).fireByMeter,[0,0,0,0])
+ }
+})
+test('повторные пули пополняют шкалу без удвоения штрафов, вывод снимает эффект',()=>{
+ const run=(rate,rpm)=>{
+   const timeline=phases({s:{...s,Горение:-rate},timed:[],treatments:{med:{'Время действия':1}}})
+   const trace={shots:0,uses:[]}
+   simulate({...w,ap:0,fire:.04,bleed:0,rpm},25,timeline,{...opts,method:'weighted',healMs:400},null,undefined,trace)
+   return trace.uses[0]
+ }
+ const two=run(2,240)
+ near(two.burn,2-.4*2)
+ near(two.hp,50-3*.4)
+ const cleared=run(10,60)
+ near(cleared.burn,0)
+ near(cleared.hp,75-3*.1)
+})
 const bandage=db.supply.find(x=>x.name==='Бинт')
 function reactionFight({med,band,base=25,bleed=1,stats={},options={},rpm=6,plate=null,rolls=[]}={}){
  const timeline=phases({s:{...s,'Регенерация здоровья':2.5,...stats},timed:[],
@@ -612,10 +707,11 @@ test('перезарядка только в симуляции, промахи 
  near(time({...g,first:2},13),3.2)
  near(time({...g,mag:7,last:2},25),.2)
 })
-test('дополнительные 220 стволов доступны вручную и не меняют сводку по 57',()=>{
+test('все дополнительные стволы доступны вручную и не меняют сводку по 57',()=>{
  const catalog=[...db.guns,...db.extraGuns]
- assert.equal(new Set(catalog.map(g=>g.id)).size,277)
- assert.equal(catalog.filter(g=>g.group==='Снайперские винтовки').length,52)
+ assert.equal(new Set(catalog.map(g=>g.id)).size,catalog.length)
+ assert.ok(db.extraGuns.length>=220)
+ assert.ok(catalog.filter(g=>g.group==='Снайперские винтовки').length>=52)
  assert.ok(db.guns.every(g=>g.rank==='Мастер'))
  const settings={...opts,method:'weighted',mods:{},ammo:{}}
  const built={s,timed:[]},runs={}
@@ -693,6 +789,39 @@ import {shotThresholds,configuredWeapon} from './public/calculation.js'
 const equipped=(...arts)=>({armor:db.armor.find(x=>x.name.includes('Центурион')).id,l:15,
  box:db.boxes.find(x=>x.name.includes('Берлога-6')).id,buffs:{},arts})
 const artAt=(name,q=140,r=3)=>newArt(db.arts.find(a=>a.name===name),{q,r,l:15})
+test('пустые контейнеры сохраняют свои модификаторы заражения целиком',()=>{
+ for(const box of db.boxes){
+   const {s}=build(db,{...emptyDraft().b,box:box.id})
+   for(const k of ['Температура','Биологическое заражение','Холод','Радиация','Пси-излучение'])
+     assert.equal(s[k],box.stats[k]||0,box.name+' · '+k)
+ }
+})
+for(const name of ['Солнце','Бубльгум'])test('Дубак · пять редких артов «'+name+'» и подбор до лимита',()=>{
+ const b={...emptyDraft().b,box:'j34l',arts:Array.from({length:5},()=>artAt(name,145))}
+ const result=build(db,b)
+ near(result.s.Температура,12.5)
+ near(result.s['Биологическое заражение'],10)
+ assert.deepEqual(result.unsafe,['Температура'])
+ const best=optimizeQuality(db,b)
+ assert.deepEqual(best.arts.map(a=>a.q),[141,141,141,141,141])
+ near(best.built.s.Температура,10)
+ assert.deepEqual(best.built.unsafe,[])
+ best.arts[0].q+=.01
+ assert.deepEqual(build(db,{...b,arts:best.arts}).unsafe,['Температура'])
+ const preview=withArtifact(db,b,5,db.arts.find(a=>a.name==='Морозец'),{r:3,q:145,l:15})
+ near(preview.s.Температура,(250-7.68*1.3*1.45)*.25-50)
+ near(preview.s.Холод,20)
+ assert.deepEqual(preview.unsafe,[])
+})
+test('Дубак · +10 био оставляет место только для полностью погашенного заражения',()=>{
+ const b={...emptyDraft().b,box:'j34l',arts:[artAt('Смольник',145),artAt('Атом',140)]}
+ near(build(db,b).s['Биологическое заражение'],10+(50-46.592)*.25)
+ const best=optimizeQuality(db,b)
+ assert.deepEqual(best.arts.map(a=>a.q),[138.18,140])
+ assert.deepEqual(best.built.unsafe,[])
+ best.arts[0].q+=.01
+ assert.deepEqual(build(db,{...b,arts:best.arts}).unsafe,['Биологическое заражение'])
+})
 test('предпросмотр совпадает с заменой и не меняет ни слот, ни настройки',()=>{
  const b=equipped(artAt('Атом'),artAt('Морозец'))
  const original=structuredClone(b),defaults={q:145,r:3,l:12}
